@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M61 Lucky Wheel — สุ่มรางวัลปีใหม่</title>
+  <style>
+    :root {
+      --bg: #0c0f14; --card: #151a23; --gold: #f5b942;
+      --accent: #ff6b2c; --text: #f3f6fa; --muted: #9aa5b4; --border: #263041;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 20px;
+    }
+    .wrap { width: 100%; max-width: 480px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px; margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.3rem; color: var(--gold); text-align: center; }
+    .sub { text-align: center; color: var(--muted); font-size: 0.9rem; margin-bottom: 14px; }
+    .row { display: flex; gap: 8px; }
+    input {
+      flex: 1; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0e1218; color: var(--text); font-size: 1rem; text-transform: uppercase;
+    }
+    button {
+      padding: 12px 18px; border-radius: 10px; border: 0; font-weight: 700; cursor: pointer;
+      background: linear-gradient(135deg, var(--gold), var(--accent)); color: #111;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .wheel-box { position: relative; width: 320px; height: 320px; margin: 16px auto; }
+    .pointer {
+      position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+      width: 0; height: 0; border-left: 14px solid transparent; border-right: 14px solid transparent;
+      border-top: 26px solid var(--gold); z-index: 5;
+    }
+    canvas { width: 100%; height: 100%; display: block; border-radius: 50%; }
+    .prizes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .prize-item {
+      background: #0e1218; border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; font-size: 0.88rem; text-align: center;
+    }
+    .prize-item.jp { border-color: var(--gold); color: var(--gold); font-weight: 700; }
+    .msg { margin-top: 10px; text-align: center; font-size: 0.92rem; color: #ff9d76; min-height: 20px; }
+    .result {
+      display: none; border: 1px solid var(--gold); background: #1d180e;
+      border-radius: 14px; padding: 16px; text-align: center; margin-top: 14px;
+    }
+    .result strong { display: block; font-size: 1.35rem; color: var(--gold); margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>M61 Lucky Wheel</h1>
+      <div class="sub" id="modeLabel">กรอกรหัสสิทธิ์ใช้ครั้งเดียวเพื่อหมุนวงล้อ</div>
+      <div class="row">
+        <input id="codeInput" placeholder="เช่น M61S-XXXX หรือ M61B-XXXX" maxlength="16" />
+        <button id="spinBtn" onclick="onSpin()">หมุน</button>
+      </div>
+      <div class="msg" id="msg"></div>
+
+      <div class="wheel-box">
+        <div class="pointer"></div>
+        <canvas id="wheel" width="640" height="640"></canvas>
+      </div>
+
+      <div class="result" id="resultBox">
+        <div>แคปหน้าจอนี้ส่งให้แอดมินเพื่อรับรางวัล</div>
+        <strong id="resultPrize">-</strong>
+        <div style="font-size:0.85rem;color:var(--muted)" id="resultMeta"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-size:0.9rem;color:var(--muted);margin-bottom:8px;">รายการรางวัลในวงล้อ</div>
+      <div class="prizes" id="prizeList"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbwuCxc85ELhQwD0XfgjRfInZmzvTPtyXq6AV0jmRRXTJjN_2AhGiPIQrDdbwwZSBsWk/exec';
+
+    const DEFAULT_ITEMS = {
+      SMALL: [
+        { label: 'M61 3 กอง', is_jackpot: false },
+        { label: 'M61 5 กอง', is_jackpot: false },
+        { label: 'T7 1 หัว', is_jackpot: false },
+        { label: 'M61 5 กอง + T7 1 หัว', is_jackpot: false },
+        { label: 'T7 2 หัว', is_jackpot: false },
+        { label: 'M61 15 กอง', is_jackpot: true },
+      ],
+      BIG: [
+        { label: 'M61 8 กอง', is_jackpot: false },
+        { label: 'M61 13 กอง', is_jackpot: false },
+        { label: 'T7 2 หัว', is_jackpot: false },
+        { label: 'M61 13 กอง + T7 2 หัว', is_jackpot: false },
+        { label: 'T7 5 หัว', is_jackpot: false },
+        { label: 'M61 38 กอง', is_jackpot: true },
+      ],
+    };
+
+    let items = DEFAULT_ITEMS.SMALL;
+    let angle = 0;
+    let spinning = false;
+
+    const canvas = document.getElementById('wheel');
+    const ctx = canvas.getContext('2d');
+    const colors = ['#1e293b', '#334155', '#273549', '#3b2f2f', '#1f363d', '#854d0e'];
+
+    function drawWheel() {
+      const n = items.length;
+      const arc = (Math.PI * 2) / n;
+      const r = canvas.width / 2;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < n; i++) {
+        const start = angle + i * arc;
+        ctx.beginPath();
+        ctx.moveTo(r, r);
+        ctx.arc(r, r, r - 6, start, start + arc);
+        ctx.fillStyle = items[i].is_jackpot ? '#b45309' : colors[i % colors.length];
+        ctx.fill();
+        ctx.strokeStyle = '#0c0f14';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(r, r);
+        ctx.rotate(start + arc / 2);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 24px system-ui, sans-serif';
+        ctx.fillText(items[i].label, r - 24, 8);
+        ctx.restore();
+      }
+    }
+
+    function renderPrizeList() {
+      document.getElementById('prizeList').innerHTML = items.map(it =>
+        `<div class="prize-item ${it.is_jackpot ? 'jp' : ''}">${it.label}</div>`
+      ).join('');
+    }
+
+    async function loadWheel(mode) {
+      items = DEFAULT_ITEMS[mode] || DEFAULT_ITEMS.SMALL;
+      document.getElementById('modeLabel').textContent =
+        mode === 'BIG' ? 'โหมด: วงล้อใหญ่ (x2.5)' : 'โหมด: วงล้อเล็ก';
+      try {
+        const res = await fetch(`${API_URL}?action=wheel&mode=${mode}`);
+        const data = await res.json();
+        if (data.ok && Array.isArray(data.items) && data.items.length) items = data.items;
+      } catch (_) {}
+      drawWheel();
+      renderPrizeList();
+    }
+
+    function animateToIndex(targetIndex, onDone) {
+      const n = items.length;
+      const arc = (Math.PI * 2) / n;
+      const pointerAngle = -Math.PI / 2;
+      const sliceCenter = targetIndex * arc + arc / 2;
+      const currentMod = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const desiredMod = ((pointerAngle - sliceCenter) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      let delta = desiredMod - currentMod;
+      if (delta < 0) delta += Math.PI * 2;
+      const targetAngle = angle + Math.PI * 2 * 6 + delta;
+
+      const startAngle = angle;
+      const duration = 4200;
+      const t0 = performance.now();
+
+      function frame(now) {
+        const p = Math.min((now - t0) / duration, 1);
+        const ease = 1 - Math.pow(1 - p, 3);
+        angle = startAngle + (targetAngle - startAngle) * ease;
+        drawWheel();
+        if (p < 1) requestAnimationFrame(frame);
+        else onDone();
+      }
+      requestAnimationFrame(frame);
+    }
+
+    async function onSpin() {
+      if (spinning) return;
+      const code = document.getElementById('codeInput').value.trim().toUpperCase();
+      const msg = document.getElementById('msg');
+      msg.textContent = '';
+      if (!code) { msg.textContent = 'กรุณากรอกรหัสสิทธิ์ก่อนครับ'; return; }
+
+      spinning = true;
+      document.getElementById('spinBtn').disabled = true;
+      document.getElementById('resultBox').style.display = 'none';
+
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'spin', code }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          msg.textContent = data.error || 'ไม่สามารถใช้รหัสนี้ได้';
+          spinning = false;
+          document.getElementById('spinBtn').disabled = false;
+          return;
+        }
+
+        await loadWheel(data.mode || 'SMALL');
+        const idx = Math.max(0, Math.min(items.length - 1, Number(data.pickedIndex || 0)));
+
+        animateToIndex(idx, () => {
+          document.getElementById('resultPrize').textContent = data.prize;
+          document.getElementById('resultMeta').textContent =
+            `รหัส: ${code} • โหมด: ${data.mode} • เวลา: ${data.usedAt || ''}`;
+          document.getElementById('resultBox').style.display = 'block';
+          spinning = false;
+          document.getElementById('spinBtn').disabled = false;
+        });
+      } catch (_) {
+        msg.textContent = 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง';
+        spinning = false;
+        document.getElementById('spinBtn').disabled = false;
+      }
+    }
+
+    loadWheel('SMALL');
+  </script>
+</body>
+</html>

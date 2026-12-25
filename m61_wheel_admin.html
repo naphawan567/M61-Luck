@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M61 Lucky Wheel — Admin Panel</title>
+  <style>
+    :root {
+      --bg: #0c0f14; --card: #151a23; --gold: #f5b942;
+      --text: #f3f6fa; --muted: #9aa5b4; --border: #263041;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px; margin-bottom: 16px;
+    }
+    h1, h2 { margin: 0 0 12px; color: var(--gold); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    input, select {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0e1218; color: var(--text);
+    }
+    button {
+      padding: 10px 14px; border-radius: 10px; border: 0; font-weight: 700;
+      cursor: pointer; background: var(--gold); color: #111;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" id="loginCard">
+      <h1>Admin Login</h1>
+      <p class="muted">ยืนยัน PIN แอดมินผ่านหลังบ้าน Google Apps Script</p>
+      <div class="row">
+        <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="กรอก PIN 6 หลัก" />
+        <button onclick="login()">เข้าสู่ระบบ</button>
+      </div>
+      <div id="loginMsg" class="muted"></div>
+    </div>
+
+    <div id="panel" style="display:none;">
+      <div class="card">
+        <h2>สร้างรหัสสิทธิ์ใช้ครั้งเดียว</h2>
+        <div class="row">
+          <select id="codeMode">
+            <option value="SMALL">วงล้อเล็ก (M61S-)</option>
+            <option value="BIG">วงล้อใหญ่ x2.5 (M61B-)</option>
+          </select>
+          <input id="codeCount" type="number" min="1" max="50" value="1" style="width:90px;" />
+          <input id="codeCustomer" placeholder="ชื่อลูกค้า / เลขออเดอร์" />
+          <button onclick="createCodes()">สร้างรหัส</button>
+          <button onclick="refreshAll()">รีเฟรชข้อมูล</button>
+        </div>
+        <div id="createdCodes" class="muted"></div>
+      </div>
+
+      <div class="card">
+        <h2>ตั้งค่าเปอร์เซ็นต์ (%) ของรางวัล</h2>
+        <div class="grid2">
+          <div>
+            <h3 style="margin:0 0 8px;">วงล้อเล็ก (SMALL)</h3>
+            <div id="cfgSMALL"></div>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;">วงล้อใหญ่ (BIG x2.5)</h3>
+            <div id="cfgBIG"></div>
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <button onclick="saveConfig()">บันทึกการตั้งค่าเปอร์เซ็นต์</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>ประวัติการสุ่มล่าสุด</h2>
+        <table>
+          <thead><tr><th>เวลา</th><th>รหัส</th><th>โหมด</th><th>ลูกค้า</th><th>รางวัล</th></tr></thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>รายการรหัสสิทธิ์</h2>
+        <table>
+          <thead><tr><th>รหัส</th><th>โหมด</th><th>ลูกค้า</th><th>สถานะ</th><th>รางวัลที่ได้</th></tr></thead>
+          <tbody id="codesBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbwuCxc85ELhQwD0XfgjRfInZmzvTPtyXq6AV0jmRRXTJjN_2AhGiPIQrDdbwwZSBsWk/exec';
+    let adminPin = '';
+    let configData = { SMALL: [], BIG: [] };
+
+    async function apiPost(payload) {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, pin: adminPin }),
+      });
+      return res.json();
+    }
+
+    async function login() {
+      adminPin = document.getElementById('pinInput').value.trim();
+      const data = await apiPost({ action: 'listData' });
+      if (!data.ok) {
+        document.getElementById('loginMsg').textContent = data.error || 'เข้าสู่ระบบไม่สำเร็จ';
+        return;
+      }
+      document.getElementById('loginCard').style.display = 'none';
+      document.getElementById('panel').style.display = 'block';
+      renderAll(data);
+    }
+
+    async function refreshAll() {
+      const data = await apiPost({ action: 'listData' });
+      if (data.ok) renderAll(data);
+    }
+
+    function renderConfig(mode, list) {
+      document.getElementById('cfg' + mode).innerHTML = list.map((item, i) => `
+        <div class="row">
+          <input value="${item.label}" data-mode="${mode}" data-i="${i}" data-f="label" style="flex:1;" />
+          <input type="number" step="0.1" value="${item.weight}" data-mode="${mode}" data-i="${i}" data-f="weight" style="width:90px;" />
+        </div>
+      `).join('');
+    }
+
+    function renderAll(data) {
+      configData = data.config;
+      renderConfig('SMALL', configData.SMALL || []);
+      renderConfig('BIG', configData.BIG || []);
+
+      document.getElementById('historyBody').innerHTML = (data.history || []).map(h =>
+        `<tr><td>${h.time || ''}</td><td>${h.code || ''}</td><td>${h.mode || ''}</td><td>${h.customer || ''}</td><td>${h.prize || ''}</td></tr>`
+      ).join('');
+
+      document.getElementById('codesBody').innerHTML = (data.codes || []).slice().reverse().map(c =>
+        `<tr><td>${c.code || ''}</td><td>${c.mode || ''}</td><td>${c.customer || ''}</td><td>${c.status || ''}</td><td>${c.prize || ''}</td></tr>`
+      ).join('');
+    }
+
+    async function createCodes() {
+      const mode = document.getElementById('codeMode').value;
+      const count = Number(document.getElementById('codeCount').value || 1);
+      const customer = document.getElementById('codeCustomer').value.trim();
+      const data = await apiPost({ action: 'createCodes', mode, count, customer });
+      if (data.ok) {
+        document.getElementById('createdCodes').textContent =
+          'สร้างแล้ว: ' + data.codes.map(x => x.code).join(', ');
+        refreshAll();
+      }
+    }
+
+    async function saveConfig() {
+      ['SMALL', 'BIG'].forEach(mode => {
+        document.querySelectorAll(`[data-mode="${mode}"]`).forEach(inp => {
+          const i = Number(inp.dataset.i);
+          const f = inp.dataset.f;
+          configData[mode][i][f] = f === 'weight' ? Number(inp.value) : inp.value;
+        });
+      });
+      const data = await apiPost({ action: 'saveConfig', SMALL: configData.SMALL, BIG: configData.BIG });
+      alert(data.ok ? 'บันทึกการตั้งค่าแล้ว' : (data.error || 'บันทึกไม่สำเร็จ'));
+    }
+  </script>
+</body>
+</html>
